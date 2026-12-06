@@ -301,3 +301,86 @@ def test_axau25_build_script_dry_run(core_aclk):
                         f"+incdir+{out}", "--top-module", "ca_core_xdma", "boards/xdma_template/ca_core_xdma.v"],
                        cwd=ROOT, capture_output=True, text=True)
     assert r.returncode == 0, r.stdout + r.stderr
+
+
+# ------------------------------------------------------------- ALINX AXKU3
+AXKU3 = ROOT / "boards" / "alinx_axku3"
+
+
+def axku3_ddr4_ports() -> set[str]:
+    bits = {"adr": 17, "dq": 32, "dqs_t": 4, "dqs_c": 4, "dm_n": 4, "ba": 2, "bg": 1, "ck_t": 1, "ck_c": 1,
+            "cke": 1, "cs_n": 1, "odt": 1}
+    return {f"c0_ddr4_{s}[{i}]" for s, n in bits.items() for i in range(n)} | {"c0_ddr4_act_n", "c0_ddr4_reset_n"}
+
+
+def test_axku3_constraints():
+    """Every external pin of the AXKU3 design is placed exactly once, on a distinct
+    package pin, as in the ALINX user manuals (ACKU3 Rev 1.1 Tables 3 and 6, AXKU3
+    Rev 1.1 Tables 11 and 19)."""
+    xdc = (AXKU3 / "axku3.xdc").read_text()
+    pins = xdc_pins(xdc)
+    used = [pin for pin, _ in pins.values()]
+    assert len(used) == len(set(used)), sorted({p for p in used if used.count(p) > 1})
+    expected = axku3_ddr4_ports() | {"sys_clk_200_clk_p", "sys_clk_200_clk_n", "pcie_refclk_clk_p",
+                                     "pcie_refclk_clk_n", "pcie_perstn", "led_ddr_calib", "led_pcie_link"}
+    assert set(pins) == expected, (sorted(expected - set(pins)), sorted(set(pins) - expected))
+    manual = {"sys_clk_200_clk_p": "K22", "sys_clk_200_clk_n": "K23", "pcie_refclk_clk_p": "V7",
+              "pcie_refclk_clk_n": "V6", "pcie_perstn": "T19", "led_ddr_calib": "J12", "led_pcie_link": "H14",
+              "c0_ddr4_adr[0]": "D26", "c0_ddr4_adr[13]": "F25", "c0_ddr4_adr[14]": "K25",   # A14 = WE_B
+              "c0_ddr4_adr[15]": "E23", "c0_ddr4_adr[16]": "F22",                            # CAS_B, RAS_B
+              "c0_ddr4_dq[0]": "C16", "c0_ddr4_dq[15]": "B17", "c0_ddr4_dq[16]": "G20", "c0_ddr4_dq[31]": "E21",
+              "c0_ddr4_dqs_t[0]": "E16", "c0_ddr4_dqs_c[3]": "B21", "c0_ddr4_dm_n[3]": "A22",
+              "c0_ddr4_ck_t[0]": "G24", "c0_ddr4_odt[0]": "H24", "c0_ddr4_reset_n": "L25"}
+    for port, pin in manual.items():
+        assert pins[port][0] == pin, f"{port}: {pins[port][0]}, manual {pin}"
+    assert pins["pcie_perstn"][1] == "LVCMOS18"                       # high-performance bank 65
+    for port in ("led_ddr_calib", "led_pcie_link"):                   # bank 87, 3.3 V by default
+        assert pins[port][1] == "LVCMOS33", port
+    assert pins["pcie_refclk_clk_p"][1] is None                       # GT reference clock
+    assert all(pins[p][1] for p in axku3_ddr4_ports()), "every DDR4 pin needs its I/O standard"
+    for key in ("CONFIG_VOLTAGE 1.8", "CONFIG_MODE SPIx4", "BITSTREAM.CONFIG.SPI_BUSWIDTH 4",
+                "BITSTREAM.GENERAL.COMPRESS TRUE"):
+        assert f"set_property {key} [current_design]" in xdc, key
+    assert re.search(r"create_clock\s+-period\s+10\.000\s+-name\s+pcie_refclk\s+\[get_ports\s+pcie_refclk_clk_p\]", xdc)
+
+
+@pytest.mark.parametrize("core_aclk", ["0", "125"])
+def test_axku3_build_script_dry_run(core_aclk):
+    """build.tcl runs through in a plain Tcl interpreter with stub Vivado commands (with the
+    core's AXI side on the XDMA user clock and on its own clock), configures the IP for the
+    board, exports only the ports the XDC places, and ends with a bitstream and a flash image."""
+    calls = dry_run_vivado_script(AXKU3 / "build.tcl", ["configs/lenia_orbium.json", core_aclk])
+    names = [c[0] for c in calls]
+    assert ["create_project", "ca_axku3"] == calls[names.index("create_project")][:2]
+    assert any(c[0] == "create_project" and "xcku3p-ffvb676-2-i" in c for c in calls)
+    cells = {c[-1]: c[c.index("-vlnv") + 1] for c in calls if c[0] == "create_bd_cell" and "-vlnv" in c}
+    for ip in ("xdma", "ddr4", "smartconnect", "clk_wiz", "util_ds_buf", "proc_sys_reset"):
+        assert any(v.split(":")[2] == ip for v in cells.values()), ip
+    xdma = bd_properties(calls, "xdma_0")
+    assert xdma["CONFIG.pl_link_cap_max_link_width"] == "X8" and xdma["CONFIG.pl_link_cap_max_link_speed"] == "8.0_GT/s"
+    assert xdma["CONFIG.axi_data_width"] == "256_bit" and xdma["CONFIG.select_quad"] == "GTY_Quad_225"
+    ddr = bd_properties(calls, "ddr4_0")
+    assert ddr["CONFIG.C0.DDR4_MemoryPart"] == "MT40A512M16LY-062E" and ddr["CONFIG.C0.DDR4_DataWidth"] == "32"
+    assert ddr["CONFIG.C0.DDR4_AxiDataWidth"] == "256" and ddr["CONFIG.C0.DDR4_InputClockPeriod"] == "5000"
+    assert ddr["CONFIG.C0.DDR4_TimePeriod"] == "833" and ddr["CONFIG.C0.DDR4_AxiSelection"] == "true"
+    smc_mem = bd_properties(calls, "smc_mem")
+    assert smc_mem["CONFIG.NUM_CLKS"] == ("2" if core_aclk == "0" else "3")
+    assert any(c[:3] == ["set_property", "range", "64K"] and "SEG_ca_core_reg0" in c[3] for c in calls)
+    # Exported ports: exactly what axku3.xdc places (the GT lanes are placed by the XDMA IP).
+    ports = {c[-1] for c in calls if c[0] in ("create_bd_port", "create_bd_intf_port")}
+    assert ports == {"pcie_refclk", "pcie_mgt", "pcie_perstn", "sys_clk_200", "c0_ddr4", "led_ddr_calib",
+                     "led_pcie_link"}
+    owner = {p: [q for q in ports if p == q or p.startswith(q + "_")] for p in xdc_pins((AXKU3 / "axku3.xdc").read_text())}
+    assert all(len(o) == 1 for o in owner.values()), {p: o for p, o in owner.items() if len(o) != 1}
+    assert {o[0] for o in owner.values()} == ports - {"pcie_mgt"}
+    assert any(c[0] == "launch_runs" and "impl_1" in c and "write_bitstream" in c for c in calls)
+    assert any(c[0] == "write_cfgmem" and "SPIx4" in c for c in calls)
+    out = ROOT / "build" / "alinx_axku3"
+    assert re.search(r"`define CA_DATA_W\s+256\b", (out / "ca_cfg.vh").read_text())
+    groups = (out / "clocks.xdc").read_text()
+    assert groups.count("-group") == (2 if core_aclk == "0" else 3)
+    assert any(c[:3] == ["set_property", "USED_IN_SYNTHESIS", "false"] and c[3].endswith("clocks.xdc") for c in calls)
+    r = subprocess.run(["verilator", "--lint-only", "-Wall", "--timing", "rtl/lint.vlt", "-f", "rtl/files.f",
+                        f"+incdir+{out}", "--top-module", "ca_core_xdma", "boards/xdma_template/ca_core_xdma.v"],
+                       cwd=ROOT, capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout + r.stderr

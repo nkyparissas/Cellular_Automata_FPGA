@@ -11,7 +11,7 @@ A starting point for any Xilinx board with a PCIe edge connector and on-board DD
 
 ## Adapting
 
-`boards/alinx_axau25/` is a worked example: the template completed for a board without Vivado board files (DDR4 controller set up by hand, PCIe reference-clock buffer and PERST#, pin constraints from the board's manuals).
+`boards/alinx_axau25/` and `boards/alinx_axku3/` are worked examples: the template completed for boards without Vivado board files (DDR4 controller set up by hand, PCIe reference-clock buffer and PERST#, pin constraints from the board's manuals).
 
 
 1. Edit the variables at the top of `bd_ca_xdma.tcl`: `part`, `board_part` (with board files, PCIe and DDR pins come from board automation), `pcie_lanes`, `pcie_gen`, `ddr_interface`, `eclk_mhz`, `config`, `data_w`, `buf1_addr`.
