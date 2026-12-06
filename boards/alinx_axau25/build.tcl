@@ -1,7 +1,7 @@
 # ALINX AXAU25 PCIe card (Artix UltraScale+ XCAU25P-2FFVB676I, PCIe Gen3 x4, 1 GB DDR4 x16):
 # the CA core as a PCIe accelerator, after boards/xdma_template (XDMA in memory-mapped mode).
-# UNVERIFIED: written from the ALINX user manuals (ACAU25 and AXAU25, V1.0) without the board
-# and without Vivado; README.md lists what to check when the board arrives.
+# UNVERIFIED: written from the ALINX user manuals (ACAU25 and AXAU25, V1.0) without the board;
+# README.md lists what to check when the board arrives.
 #
 # Usage (from the repository root; Vivado ML Standard, the free edition, supports the XCAU25P):
 #   vivado -mode batch -source boards/alinx_axau25/build.tcl -tclargs [config [core_aclk_mhz [out_dir]]]

@@ -10,7 +10,7 @@ A portable SystemVerilog framework for simulating cellular automata with large n
 | Rules | Hodgepodge machine, Greenberg-Hastings, interval rule (Artificial Physics), Lenia (one programmable weight per distance class, host-driven growth table); masks: square, von Neumann, legacy circle, legacy Artificial Physics |
 | Display variant (`boards/nexys4ddr/`) | system simulated; board top lints against IP stubs; Vivado flow unverified |
 | PCIe variant (`boards/xdma_template/`) | generic template; the Verilog module reference lints and elaborates under slang; block-design script unverified |
-| ALINX AXAU25 PCIe card (`boards/alinx_axau25/`) | complete XDMA design for the board, written from its user manuals; the pins are checked against the manuals and the build script is dry-run in the tests; Vivado flow and hardware unverified |
+| ALINX AXAU25 PCIe card (`boards/alinx_axau25/`) | complete XDMA design for the board, written from its user manuals; the pins are checked against the manuals and the build script is dry-run in the tests; builds in Vivado 2026.2 with timing met; hardware unverified |
 | ALINX AXKU3 PCIe card (`boards/alinx_axku3/`) | the same for the Kintex UltraScale+ card (Gen3 x8, DDR4 x32), written from its user manuals and checked in the same way; hardware unverified |
 | Host software (`host/ca_host/`) | XDMA, UART and simulated transports, controller, viewer and CLI; tested against the simulated device and fake device nodes |
 | Legacy VHDL | reviewed and co-simulated in GHDL; findings in `docs/legacy_vhdl_findings.md` |
