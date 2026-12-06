@@ -28,7 +28,8 @@ set part          xcku3p-ffvb676-2-i
 set eclk_mhz      200
 set data_w        256                ;# = XDMA Gen3 x8 and DDR4 x32 AXI widths: no width converters
 set buf1_addr     0x10000000         ;# second frame buffer (first at 0x0) inside the 2 GB DDR4
-set ddr_part      MT40A512M16LY-062E ;# two Micron 8 Gb x16 devices (ACKU3 manual 1.3, Table 2)
+set ddr_part      MT40A512M16LY-075  ;# board: two MT40A512M16LY-062E (ACKU3 manual 1.3, Table 2); the
+                                     # DDR4 IP lists that device only in its slower -075 bin (looser timings)
 set gt_quad       GTY_Quad_225       ;# PCIe lanes 0-3 and reference clock; lanes 4-7 on quad 224 (AXKU3 Table 11)
 set out           $root/build/alinx_axku3
 set own_aclk      [expr {$core_aclk_mhz > 0}]
@@ -44,6 +45,12 @@ foreach f [split [string trim [read $fh]] "\n"] { add_files -norecurse $root/$f 
 close $fh
 add_files -norecurse $root/boards/xdma_template/ca_core_xdma.v   ;# module-reference top: Verilog (UG994)
 set_property include_dirs [list $out $root/third_party/axi/include $root/third_party/common_cells/include] [current_fileset]
+# The core enters the block design as a module reference, which needs every header its sources
+# include in the project, not only on the include path (filemgmt 56-591).
+set headers [concat [glob $root/third_party/axi/include/axi/*.svh $root/third_party/common_cells/include/common_cells/*.svh] \
+  [list $out/ca_cfg.vh]]
+add_files -norecurse $headers
+set_property file_type {Verilog Header} [get_files $headers]
 add_files -fileset constrs_1 -norecurse $board_dir/axku3.xdc
 update_compile_order -fileset sources_1
 
@@ -65,11 +72,18 @@ set_property -dict [list \
   CONFIG.pl_link_cap_max_link_speed {8.0_GT/s} \
   CONFIG.axi_data_width {256_bit} CONFIG.axisten_freq {250} \
   CONFIG.ref_clk_freq {100_MHz} \
-  CONFIG.select_quad $gt_quad \
   CONFIG.xdma_axi_intf_mm {AXI_Memory_Mapped} \
   CONFIG.xdma_rnum_chnl {1} CONFIG.xdma_wnum_chnl {1} \
   CONFIG.axilite_master_en {true} CONFIG.axilite_master_size {64} CONFIG.axilite_master_scale {Kilobytes} \
   CONFIG.xdma_num_usr_irq {1}] [get_bd_cells xdma_0]
+# The GT quad: select_quad is disabled (a write to it is ignored with only a warning) until
+# en_gt_selection is set, and the IP's default quad is not the one the slot's lanes reach.
+set_property CONFIG.en_gt_selection {true} [get_bd_cells xdma_0]
+set_property CONFIG.select_quad $gt_quad [get_bd_cells xdma_0]
+set q [get_property CONFIG.select_quad [get_bd_cells xdma_0]]
+if {[string match GTY_Quad_* $q] && $q ne $gt_quad} {
+  error "xdma_0 kept $q instead of $gt_quad: its lanes would miss the PCIe slot"
+}
 connect_bd_intf_net [get_bd_intf_ports pcie_refclk] [get_bd_intf_pins refclk_buf/CLK_IN_D]
 connect_bd_net [get_bd_pins refclk_buf/IBUF_OUT] [get_bd_pins xdma_0/sys_clk_gt]
 connect_bd_net [get_bd_pins refclk_buf/IBUF_DS_ODIV2] [get_bd_pins xdma_0/sys_clk]
@@ -77,7 +91,9 @@ connect_bd_net [get_bd_ports pcie_perstn] [get_bd_pins xdma_0/sys_rst_n]
 connect_bd_intf_net [get_bd_intf_pins xdma_0/pcie_mgt] [get_bd_intf_ports pcie_mgt]
 
 # DDR4: two x16 devices (32 bits) at 2400 MT/s (833 ps), 200 MHz reference, 256-bit AXI4 slave.
-# Its AXI reset follows the controller's user-clock reset and calibration.
+# The IP takes the reference period as a multiple of the memory clock: 200 MHz is 4998 ps (6 x 833);
+# the port declares the oscillator's 200 MHz, inside the IP's tolerance. Its AXI reset follows the
+# controller's user-clock reset and calibration.
 create_bd_intf_port -mode Slave -vlnv xilinx.com:interface:diff_clock_rtl:1.0 sys_clk_200
 set_property CONFIG.FREQ_HZ 200000000 [get_bd_intf_ports sys_clk_200]
 create_bd_intf_port -mode Master -vlnv xilinx.com:interface:ddr4_rtl:1.0 c0_ddr4
@@ -86,7 +102,7 @@ set_property -dict [list \
   CONFIG.C0.DDR4_MemoryType {Components} \
   CONFIG.C0.DDR4_MemoryPart $ddr_part \
   CONFIG.C0.DDR4_TimePeriod {833} \
-  CONFIG.C0.DDR4_InputClockPeriod {5000} \
+  CONFIG.C0.DDR4_InputClockPeriod {4998} \
   CONFIG.C0.DDR4_DataWidth {32} \
   CONFIG.C0.DDR4_DataMask {DM_NO_DBI} \
   CONFIG.C0.DDR4_AxiSelection {true} \
@@ -96,8 +112,8 @@ connect_bd_intf_net [get_bd_intf_pins ddr4_0/C0_DDR4] [get_bd_intf_ports c0_ddr4
 create_bd_cell -type ip -vlnv xilinx.com:ip:xlconstant ddr_sys_rst
 set_property CONFIG.CONST_VAL 0 [get_bd_cells ddr_sys_rst]
 connect_bd_net [get_bd_pins ddr_sys_rst/dout] [get_bd_pins ddr4_0/sys_rst]
+# rst_ddr's reset input polarity follows the active-high ui_clk_sync_rst (checked after validation).
 create_bd_cell -type ip -vlnv xilinx.com:ip:proc_sys_reset rst_ddr
-set_property CONFIG.C_EXT_RESET_HIGH 1 [get_bd_cells rst_ddr]
 connect_bd_net [get_bd_pins ddr4_0/c0_ddr4_ui_clk] [get_bd_pins rst_ddr/slowest_sync_clk]
 connect_bd_net [get_bd_pins ddr4_0/c0_ddr4_ui_clk_sync_rst] [get_bd_pins rst_ddr/ext_reset_in]
 connect_bd_net [get_bd_pins ddr4_0/c0_init_calib_complete] [get_bd_pins rst_ddr/dcm_locked]
@@ -161,6 +177,11 @@ set_property offset 0x00000000 [get_bd_addr_segs {xdma_0/M_AXI_LITE/SEG_ca_core_
 set_property range 64K [get_bd_addr_segs {xdma_0/M_AXI_LITE/SEG_ca_core_reg0}]
 
 validate_bd_design
+# C_EXT_RESET_HIGH is read-only (it follows the connected reset's polarity): an active-low rst_ddr
+# would hold the DDR4 AXI port in reset for as long as the controller runs.
+if {[get_property CONFIG.C_EXT_RESET_HIGH [get_bd_cells rst_ddr]] eq "0"} {
+  error "rst_ddr treats the active-high ui_clk_sync_rst as active-low"
+}
 save_bd_design
 make_wrapper -files [get_files ca_axku3_bd.bd] -top
 add_files -norecurse $out/vivado/ca_axku3.gen/sources_1/bd/ca_axku3_bd/hdl/ca_axku3_bd_wrapper.v

@@ -358,11 +358,40 @@ def test_axku3_build_script_dry_run(core_aclk):
         assert any(v.split(":")[2] == ip for v in cells.values()), ip
     xdma = bd_properties(calls, "xdma_0")
     assert xdma["CONFIG.pl_link_cap_max_link_width"] == "X8" and xdma["CONFIG.pl_link_cap_max_link_speed"] == "8.0_GT/s"
-    assert xdma["CONFIG.axi_data_width"] == "256_bit" and xdma["CONFIG.select_quad"] == "GTY_Quad_225"
+    assert xdma["CONFIG.axi_data_width"] == "256_bit" and xdma["CONFIG.mode_selection"] == "Advanced"
+    # select_quad is a disabled parameter until en_gt_selection is set: Vivado 2026.2 ignored it with
+    # only a warning (IP_Flow 19-3374), kept GTY_Quad_227 and put the lanes on quads 227/226, which the
+    # slot does not reach (the board routes them to 225/224). The script reads the quad back.
+    dict_i = next(i for i, c in enumerate(calls) if c[:2] == ["set_property", "-dict"] and c[3] == "xdma_0")
+    en_i = calls.index(["set_property", "CONFIG.en_gt_selection", "true", "xdma_0"])
+    sq_i = calls.index(["set_property", "CONFIG.select_quad", "GTY_Quad_225", "xdma_0"])
+    assert dict_i < en_i < sq_i and "CONFIG.select_quad" not in xdma
+    assert ["get_property", "CONFIG.select_quad", "xdma_0"] in calls[sq_i:]
     ddr = bd_properties(calls, "ddr4_0")
-    assert ddr["CONFIG.C0.DDR4_MemoryPart"] == "MT40A512M16LY-062E" and ddr["CONFIG.C0.DDR4_DataWidth"] == "32"
-    assert ddr["CONFIG.C0.DDR4_AxiDataWidth"] == "256" and ddr["CONFIG.C0.DDR4_InputClockPeriod"] == "5000"
+    # Vivado 2026.2's DDR4 IP lists the board's MT40A512M16LY-062E only in its -075 speed bin, and
+    # takes 200 MHz as 4998 ps (6 x 833 ps); the values it rejected were -062E and 5000.
+    assert ddr["CONFIG.C0.DDR4_MemoryPart"] == "MT40A512M16LY-075" and ddr["CONFIG.C0.DDR4_DataWidth"] == "32"
+    assert ddr["CONFIG.C0.DDR4_AxiDataWidth"] == "256" and ddr["CONFIG.C0.DDR4_InputClockPeriod"] == "4998"
     assert ddr["CONFIG.C0.DDR4_TimePeriod"] == "833" and ddr["CONFIG.C0.DDR4_AxiSelection"] == "true"
+    # The reference port declares the oscillator's 200 MHz, inside the IP's tolerance for 4998 ps
+    # (199.88-200.28 MHz). Copying FREQ_HZ from ddr4_0/C0_SYS_CLK read its 100 MHz default before
+    # validation, and the IP flagged the mismatch (CRITICAL WARNING ddr4:2.2-1).
+    freq = [c[2] for c in calls if c[:2] == ["set_property", "CONFIG.FREQ_HZ"] and c[3] == "sys_clk_200"]
+    assert freq == ["200000000"]
+    assert 1e12 / 4998 * (1 - 1e-3) < int(freq[0]) < 1e12 / 4998 * (1 + 1e-3)
+    # The core enters the block design as a module reference, which needs every header its sources
+    # include added to the project, not only on the include path (Vivado filemgmt 56-591).
+    out = ROOT / "build" / "alinx_axku3"
+    srcs = [ROOT / f for f in (out / "files.f").read_text().split()] + [ROOT / "boards/xdma_template/ca_core_xdma.v"]
+    incs = {i for f in srcs for i in re.findall(r'^\s*`include\s+"([^"]+)"', f.read_text(), re.M)}
+    mod = next(i for i, c in enumerate(calls) if c[:3] == ["create_bd_cell", "-type", "module"])
+    added = [p for c in calls[:mod] if c[0] == "add_files" for arg in c[1:] for p in arg.split()]
+    assert incs and all(any(p.endswith("/" + inc) and Path(p).is_file() for p in added) for inc in incs), incs
+    # proc_sys_reset's C_EXT_RESET_HIGH is read-only in Vivado 2026.2 (it follows the polarity of the
+    # reset it is wired to); the script checks after validation that rst_ddr came out active-high.
+    assert not any(c[:2] == ["set_property", "CONFIG.C_EXT_RESET_HIGH"] for c in calls)
+    val = names.index("validate_bd_design")
+    assert ["get_property", "CONFIG.C_EXT_RESET_HIGH", "rst_ddr"] in calls[val:]
     smc_mem = bd_properties(calls, "smc_mem")
     assert smc_mem["CONFIG.NUM_CLKS"] == ("2" if core_aclk == "0" else "3")
     assert any(c[:3] == ["set_property", "range", "64K"] and "SEG_ca_core_reg0" in c[3] for c in calls)

@@ -2,7 +2,7 @@
 
 The ALINX AXKU3 is a PCIe Gen3 x8 card that carries an AMD Kintex UltraScale+ XCKU3P-2FFVB676I on the ACKU3 core board, with 2 GB of DDR4 (two x16 devices, 32 bits) and a 12 V supply. This folder builds the CA core as a PCIe accelerator for it, after `boards/xdma_template` and in the same way as `boards/alinx_axau25`: the host moves frames by DMA through the board's DDR4 and controls the core through the XDMA AXI-Lite BAR (`docs/figures/system_pcie.png` shows the system).
 
-**Status: unverified.** Everything here was written from the ALINX user manuals (ACKU3 core board and AXKU3, both Rev 1.1, as published by the distributor Platan) without the board. `tests/test_boards_static.py` checks that the constraints place every exported pin exactly once on the pin the manuals give, and that `build.tcl` runs through a Tcl interpreter with stub Vivado commands for both clocking options; the hardware has not been tried.
+**Status: built, not tried on hardware.** Everything here was written from the ALINX user manuals (ACKU3 core board and AXKU3, both Rev 1.1, as published by the distributor Platan) without the board, and checked against ALINX's own AXKU3 user guide (Chinese, REV1.0, from alinx.com): all 78 pins that `axku3.xdc` places agree with its DDR4, clock, PCIe and LED tables. `tests/test_boards_static.py` checks that the constraints place every exported pin exactly once on the pin the manuals give, and that `build.tcl` runs through a Tcl interpreter with stub Vivado commands for both clocking options. Vivado 2026.2 builds the design to a bitstream and flash image with every timing constraint met (see Build); the hardware has not been tried.
 
 ## Files
 
@@ -24,13 +24,13 @@ The ALINX AXKU3 is a PCIe Gen3 x8 card that carries an AMD Kintex UltraScale+ XC
 | JTAG | 10-pin header | AXKU3 3.10 |
 | Power | 12 V, from the PCIe slot or an external adapter | AXKU3 3.11 |
 
-The manuals give the voltage of only one adjustable bank directly: the 40-pin header on bank 86 defaults to 3.3 V, and bank 87 shares its supply (`VCCO_86_87` on connector J2), so the LEDs are constrained as LVCMOS33. Bank 65, which holds PERST#, is a high-performance bank and is constrained at 1.8 V. The AXKU3 manual's overview calls the module's FPGA an XCKU5P once; every other mention, including the ACKU3 manual, says XCKU3P.
+The bank voltages follow from ALINX's user guide: the 40-pin header on bank 86 defaults to 3.3 V and banks 84, 86 and 87 share one supply (`VCCO_84_86_87_ADJ`), so the LEDs are constrained as LVCMOS33; the FMC signals on banks 64 and 65 default to 1.8 V, so PERST# (bank 65) is constrained as LVCMOS18. The AXKU3 manual's overview calls the module's FPGA an XCKU5P once; every other mention, including the ACKU3 manual, says XCKU3P.
 
 ## Design
 
 * **PCIe**: XDMA in memory-mapped mode, Gen3 x8, 256-bit AXI at 250 MHz, one H2C and one C2H channel, a 64 KB AXI-Lite BAR for the registers, and `pass_done` as user interrupt 0.
-* **DDR4**: the DDR4 controller IP for two MT40A512M16LY-062E at 2400 MT/s (the manual allows 2666), referenced to the 200 MHz DDR4 clock, with a 256-bit AXI4 slave on its 300 MHz user clock.
-* **Data width**: the core's memory port is 256 bits wide, the width of both the XDMA and the DDR4 AXI ports, so the SmartConnects need no width converters. The line buffer needs 4 RAMB36 per row slot at this width, 152 of the device's 360 for the 37 x 37 window.
+* **DDR4**: the DDR4 controller IP at 2400 MT/s (the manual allows 2666), referenced to the 200 MHz DDR4 clock, with a 256-bit AXI4 slave on its 300 MHz user clock. Vivado 2026.2's IP lists the board's MT40A512M16LY-062E only in its slower speed bin, so `build.tcl` selects MT40A512M16LY-075: the same device with equal or looser timings, safe for the faster chip at 2400 MT/s. The IP takes the reference period as a multiple of the 833 ps memory clock, so 200 MHz is entered as 4998 ps.
+* **Data width**: the core's memory port is 256 bits wide, the width of both the XDMA and the DDR4 AXI ports, so the SmartConnects need no width converters. The line buffer needs 4 RAMB36 per row slot at this width and one slot more than the window height: 112 RAMB36 for the 27 x 27 window of `configs/lenia_orbium.json` (measured), and so 152 for a 37 x 37 window, of the device's 360.
 * **Clocks**: the core's AXI side runs on the XDMA user clock (250 MHz) and the engine at 200 MHz from a clocking wizard on the same clock. If the AXI side misses 250 MHz, the second build argument gives it a clock of its own (for example 125 MHz).
 * **Memory map**: frame buffers at 0x0000_0000 and 0x1000_0000 of the DDR4 (the host CLI's defaults); registers at 0x0 of BAR 0.
 * **LEDs**: LED1 lights when the DDR4 is calibrated, LED2 when the PCIe link is up.
@@ -46,6 +46,15 @@ vivado -mode batch -source boards/alinx_axku3/build.tcl -tclargs configs/lenia_o
 ```
 
 The outputs land in `build/alinx_axku3/`: the Vivado project, `timing.rpt`, `utilization.rpt` and the flash image `ca_axku3.mcs`; the bitstream is `vivado/ca_axku3.runs/impl_1/ca_axku3_bd_wrapper.bit`. The host must use the configuration the bitstream was built with.
+
+With Vivado 2026.2, `configs/lenia_orbium.json` and the core's AXI side on the XDMA user clock (the first command), the build takes about 15 minutes, ends without critical warnings, and meets every timing constraint; the XDMA's 250 MHz user clock has the least slack. Vivado places the eight PCIe lanes on the user guide's pins (lane 0 on P2/R5 to lane 7 on AF2/AF7), and `build.tcl` stops if the XDMA does not take the GT quad. The second clocking option has not been built in Vivado. The routed design uses:
+
+| Resource | Used | Available | Of which the CA core |
+|---|---|---|---|
+| LUTs | 50,655 (31%) | 162,720 | 12,367 |
+| Flip-flops | 69,787 (21%) | 325,440 | 21,515 |
+| Block RAM (RAMB36) | 187.5 (52%) | 360 | 120 (line buffer 112) |
+| DSP slices | 74 (5%) | 1,368 | 71 |
 
 ## Programming and first boot
 
@@ -65,13 +74,11 @@ PYTHONPATH=host:model python3 -m ca_host.cli --transport xdma --device /dev/xdma
 ## When the board arrives
 
 1. **Compare with ALINX's demo projects** (PCIe/XDMA and DDR4) and update `build.tcl` and `axku3.xdc` where they differ:
-   * the DDR4 reference clock's I/O standard (`DIFF_SSTL12` here) and termination;
-   * the DDR4 IP settings (memory part, data rate, CAS latency, reference clock);
-   * the XDMA PCIe block location and GT quad (lane 0 on quad 225 here);
+   * the DDR4 reference clock's I/O standard (`DIFF_SSTL12` here) and termination: the user guide's schematic shows the oscillator AC-coupled into bank 66 without an external termination resistor, and gives no I/O standard;
+   * the DDR4 IP settings (memory part, here the -075 bin of the board's device, data rate, CAS latency, reference clock);
    * the configuration mode (SPIx4 here, or SPIx8 with both flashes) and rate;
-   * PERST#'s I/O standard and pull-up;
-   * the bank voltages: 1.8 V on bank 65, 3.3 V on bank 87 for the LEDs, 1.2 V on banks 66 and 67 for the DDR4.
-2. **Build.** IP property names can change between Vivado versions; a failing `set_property` names the property to fix.
+   * PERST#'s pull-up (enabled here).
+2. **Build.** The script builds in Vivado 2026.2; IP property names can change between versions, and a failing `set_property` names the property to fix.
 3. **Standalone test** (12 V adapter, no PC): program over JTAG; LED1 should light (DDR4 calibrated).
 4. **In the PC**: program the flash, install the card in a x8 or wider slot, and boot. LED2 should light, and `sudo lspci -vv -d 10ee:` should report `LnkSta: Speed 8GT/s, Width x8`.
 5. **Run** the host CLI and look at the first frames.
