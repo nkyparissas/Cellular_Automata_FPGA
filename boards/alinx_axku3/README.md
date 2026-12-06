@@ -45,7 +45,7 @@ vivado -mode batch -source boards/alinx_axku3/build.tcl -tclargs configs/lenia_o
 vivado -mode batch -source boards/alinx_axku3/build.tcl -tclargs configs/lenia_orbium.json 125    # own 125 MHz AXI clock
 ```
 
-The outputs land in `build/alinx_axku3/`: the Vivado project, `timing.rpt`, `utilization.rpt` and the flash image `ca_axku3.mcs`; the bitstream is `vivado/ca_axku3.runs/impl_1/ca_axku3_bd_wrapper.bit`. The host must use the configuration the bitstream was built with.
+The outputs land in `build/alinx_axku3/`, or in the directory given as a third argument (relative to the repository root), which keeps a build of the other clocking option apart: the Vivado project, `timing.rpt`, `utilization.rpt` and the flash image `ca_axku3.mcs`; the bitstream is `vivado/ca_axku3.runs/impl_1/ca_axku3_bd_wrapper.bit`. The host must use the configuration the bitstream was built with.
 
 With Vivado 2026.2, `configs/lenia_orbium.json` and the core's AXI side on the XDMA user clock (the first command), the build takes about 15 minutes, ends without critical warnings, and meets every timing constraint; the XDMA's 250 MHz user clock has the least slack. Vivado places the eight PCIe lanes on the user guide's pins (lane 0 on P2/R5 to lane 7 on AF2/AF7), and `build.tcl` stops if the XDMA does not take the GT quad. The second clocking option has not been built in Vivado. The routed design uses:
 

@@ -37,6 +37,12 @@ foreach f [split [string trim [read $fh]] "\n"] { add_files -norecurse $root/$f 
 close $fh
 add_files -norecurse $root/boards/xdma_template/ca_core_xdma.v   ;# module-reference top: Verilog (UG994)
 set_property include_dirs [list $out $root/third_party/axi/include $root/third_party/common_cells/include] [current_fileset]
+# The core enters the block design as a module reference, which needs every header its sources
+# include in the project, not only on the include path (filemgmt 56-591).
+set headers [concat [glob $root/third_party/axi/include/axi/*.svh $root/third_party/common_cells/include/common_cells/*.svh] \
+  [list $out/ca_cfg.vh]]
+add_files -norecurse $headers
+set_property file_type {Verilog Header} [get_files $headers]
 update_compile_order -fileset sources_1
 
 # ------------------------------------------------------------ block design

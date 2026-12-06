@@ -4,13 +4,15 @@
 # README.md lists what to check when the board arrives.
 #
 # Usage (from the repository root; the free Vivado tier covers the XCKU3P):
-#   vivado -mode batch -source boards/alinx_axku3/build.tcl -tclargs [config [core_aclk_mhz]]
+#   vivado -mode batch -source boards/alinx_axku3/build.tcl -tclargs [config [core_aclk_mhz [out_dir]]]
 # config:        experiment configuration (default configs/lenia_orbium.json)
 # core_aclk_mhz: 0 (default) runs the core's AXI side on the XDMA user clock (250 MHz); a value
 #                such as 125 gives it a clock of its own from the clocking wizard, with the
 #                SmartConnects crossing to it, in case 250 MHz does not meet timing.
-# Outputs in build/alinx_axku3/: the Vivado project, timing.rpt, utilization.rpt and the QSPI
-# flash image ca_axku3.mcs; the bitstream stays in the project's impl_1 run directory.
+# out_dir:       output directory, relative to the repository root (default build/alinx_axku3);
+#                the generated sources and clocks.xdc there are inputs of the Vivado project.
+# Outputs in out_dir: the Vivado project, timing.rpt, utilization.rpt and the QSPI flash image
+# ca_axku3.mcs; the bitstream stays in the project's impl_1 run directory.
 #
 # Data paths:
 #   host <-> XDMA M_AXI (H2C/C2H DMA)  -> smc_mem S00 -> DDR4 (seed upload, frame download)
@@ -31,7 +33,7 @@ set buf1_addr     0x10000000         ;# second frame buffer (first at 0x0) insid
 set ddr_part      MT40A512M16LY-075  ;# board: two MT40A512M16LY-062E (ACKU3 manual 1.3, Table 2); the
                                      # DDR4 IP lists that device only in its slower -075 bin (looser timings)
 set gt_quad       GTY_Quad_225       ;# PCIe lanes 0-3 and reference clock; lanes 4-7 on quad 224 (AXKU3 Table 11)
-set out           $root/build/alinx_axku3
+set out           [file normalize [file join $root [expr {$argc > 2 ? [lindex $argv 2] : "build/alinx_axku3"}]]]
 set own_aclk      [expr {$core_aclk_mhz > 0}]
 
 # ------------------------------------------------------------- sources

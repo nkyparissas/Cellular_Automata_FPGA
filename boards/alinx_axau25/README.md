@@ -43,7 +43,7 @@ vivado -mode batch -source boards/alinx_axau25/build.tcl -tclargs configs/lenia_
 vivado -mode batch -source boards/alinx_axau25/build.tcl -tclargs configs/lenia_orbium.json 125    # own 125 MHz AXI clock
 ```
 
-The outputs land in `build/alinx_axau25/`: the Vivado project, `timing.rpt`, `utilization.rpt` and the flash image `ca_axau25.mcs`; the bitstream is `vivado/ca_axau25.runs/impl_1/ca_axau25_bd_wrapper.bit`. The yosys syntheses of the full core for the Artix-7 (about 14k to 16k LUTs, and 121 DSP slices for the 37 x 37 Lenia window) suggest that every configuration in `configs/` fits the XCAU25P comfortably; the host must use the configuration the bitstream was built with.
+The outputs land in `build/alinx_axau25/`, or in the directory given as a third argument (relative to the repository root), which keeps a build of the other clocking option apart: the Vivado project, `timing.rpt`, `utilization.rpt` and the flash image `ca_axau25.mcs`; the bitstream is `vivado/ca_axau25.runs/impl_1/ca_axau25_bd_wrapper.bit`. The yosys syntheses of the full core for the Artix-7 (about 14k to 16k LUTs, and 121 DSP slices for the 37 x 37 Lenia window) suggest that every configuration in `configs/` fits the XCAU25P comfortably; the host must use the configuration the bitstream was built with.
 
 ## Programming and first boot
 
